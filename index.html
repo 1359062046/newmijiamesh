@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>易慧家开窗器控制 - 极值动态分层版</title>
+<style>
+    :root {
+        --primary: #37b9c1;
+        --primary-light: rgba(55, 185, 193, 0.48); /* 半透明浅青色，用于过渡区间 */
+        --bg-top: #d8eff0;
+        --bg-mid: #e9f2f3;
+        --bg-bot: #f2f6f7;
+        --card-bg: #ffffff;
+        --text-main: #333333;
+        --text-sub: #999999;
+        --track-bg: #dfe6e8; /* 轨道底槽颜色 */
+        --glass-border: #ffffff; 
+    }
+
+    body {
+        margin: 0; padding: 0; background-color: #cccccc;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        display: flex; justify-content: center; align-items: center;
+        min-height: 100vh; user-select: none;
+    }
+
+    .app {
+        width: 375px; height: 812px;
+        background: linear-gradient(180deg, var(--bg-top) 0%, var(--bg-mid) 30%, var(--bg-bot) 100%);
+        box-shadow: 0 20px 50px rgba(0,0,0,0.2);
+        position: relative; overflow-y: auto; overflow-x: hidden;
+        display: flex; flex-direction: column;
+    }
+
+    /* 顶栏 */
+    .nav-bar {
+        display: flex; justify-content: space-between; align-items: center;
+        padding: 50px 20px 15px; font-size: 17px; font-weight: 500; color: var(--text-main);
+        flex-shrink: 0;
+    }
+    .icon-btn { font-weight: bold; font-size: 20px; cursor: pointer; }
+
+    /* 状态大盘 */
+    .status-header {
+        height: 50%; min-height: 380px; 
+        display: flex; flex-direction: column; justify-content: center; align-items: center;
+        flex-shrink: 0; padding-bottom: 20px; box-sizing: border-box;
+    }
+
+    /* 3D 平开窗场景 */
+    .window-scene {
+        width: 180px; height: 270px; 
+        perspective: 1000px; 
+        margin-bottom: 30px; position: relative;
+    }
+
+    .frame {
+        position: absolute; width: 100%; height: 100%;
+        border: 8px solid #a4c8cb; border-bottom-width: 12px;
+        border-radius: 4px; box-sizing: border-box;
+        background-color: rgba(255, 255, 255, 0.4); 
+        box-shadow: inset 0 0 20px rgba(0,0,0,0.05), 0 10px 20px rgba(0,0,0,0.05);
+        z-index: 1;
+    }
+
+    .sash {
+        position: absolute;
+        width: calc(100% - 16px); height: calc(100% - 16px);
+        top: 8px; left: 8px;
+        border: 3px solid var(--glass-border); border-radius: 2px; box-sizing: border-box;
+        z-index: 4; background-color: rgba(255, 255, 255, 0.25);
+        background-image: repeating-linear-gradient(to right, transparent, transparent 4px, rgba(255, 255, 255, 0.3) 4px, rgba(255, 255, 255, 0.3) 6px);
+        box-shadow: 0 15px 35px rgba(0,0,0,0.15);
+        transform-origin: left center; will-change: transform;
+    }
+    .sash.active { border-color: #ffffff; }
+
+    .dynamic-status-text {
+        font-size: 26px; font-weight: 400; color: var(--text-main); letter-spacing: 0.5px;
+    }
+
+    /* 底部控制卡片区 */
+    .content {
+        padding: 0 15px; display: flex; flex-direction: column; gap: 12px;
+        padding-bottom: 40px; flex-shrink: 0;
+    }
+
+    .card { background: var(--card-bg); border-radius: 16px; padding: 16px 20px; }
+
+    .mode-battery { display: flex; justify-content: space-between; align-items: center; font-size: 16px; color: var(--text-main); }
+    .mode-battery .divider { width: 1px; height: 20px; background: #eeeeee; }
+    .mode-item { flex: 1; text-align: center; display: flex; justify-content: center; align-items: center; gap: 8px; }
+    .battery-icon { width: 22px; height: 11px; border: 1.5px solid #333; border-radius: 3px; position: relative; padding: 1px; }
+    .battery-icon::after { content: ''; position: absolute; right: -3px; top: 2.5px; width: 2px; height: 4px; background: #333; border-radius: 0 1px 1px 0; }
+    .battery-fill { width: 80%; height: 100%; background: #00d02b; border-radius: 1px; }
+
+    /* =========================================
+       卡片2：三层滑轨系统 (重构分层)
+       ========================================= */
+    .slider-card { padding-bottom: 24px; }
+    .slider-title { font-size: 15px; margin-bottom: 16px; color: var(--text-main); }
+    
+    .slider-container { 
+        position: relative; height: 48px; border-radius: 24px; 
+        background: var(--track-bg); /* 底槽层 */
+        padding: 4px; box-sizing: border-box; touch-action: none; 
+    }
+    
+    .slider-track { position: relative; width: 100%; height: 100%; cursor: pointer; }
+    
+    /* 动态过渡层 (浅青色)：永远取 MAX(实际, 目标) */
+    .slider-fill-bg { 
+        position: absolute; left: 0; top: 0; height: 100%; 
+        background: var(--primary-light); border-radius: 20px; 
+        pointer-events: none; z-index: 1; 
+    }
+
+    /* 稳固实体层 (实青色)：永远取 MIN(实际, 目标) */
+    .slider-fill-fg { 
+        position: absolute; left: 0; top: 0; height: 100%; 
+        background: var(--primary); border-radius: 20px; 
+        pointer-events: none; z-index: 2; 
+    }
+    
+    /* 运行呼吸反馈 */
+    .slider-container.is-running .slider-fill-fg {
+        box-shadow: inset 0 0 10px rgba(255,255,255,0.25);
+    }
+    
+    .slider-label-left { 
+        position: absolute; left: 12px; top: 50%; transform: translateY(-50%); 
+        color: #ffffff; font-size: 13px; pointer-events: none; z-index: 5; 
+    }
+
+    /* 滑块层 */
+    .slider-thumb { 
+        position: absolute; left: 0; top: 0; width: 40px; height: 40px; border-radius: 50%; 
+        background: #ffffff; box-shadow: 0 2px 8px rgba(0,0,0,0.15); 
+        pointer-events: none; z-index: 10; 
+    }
+
+    /* 控制按键与列表 */
+    .action-card { display: flex; justify-content: space-around; padding: 20px 10px; }
+    .action-btn { display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: pointer; }
+    .action-icon { width: 50px; height: 50px; border-radius: 50%; background: #f8f9fa; display: flex; justify-content: center; align-items: center; color: var(--text-sub); font-size: 20px; box-shadow: inset 0 0 0 1px #eeeeee; }
+    .action-icon:active { background: #eeeeee; }
+    .action-text { font-size: 13px; color: var(--text-main); }
+    .icon-close::before { content: '><'; letter-spacing: -2px; font-weight: 300; }
+    .icon-stop::before { content: '||'; font-weight: bold; letter-spacing: 1px; }
+    .icon-open::before { content: '<>'; letter-spacing: -2px; font-weight: 300; }
+
+    .list-item { display: flex; align-items: center; }
+    .list-icon { width: 40px; height: 40px; border-radius: 50%; background: var(--primary); display: flex; justify-content: center; align-items: center; margin-right: 12px; }
+    .icon-child { width: 16px; height: 16px; border: 1.5px solid white; border-radius: 50%; position: relative;}
+    .icon-child::before, .icon-child::after { content:''; position:absolute; width:2px; height:2px; background:white; border-radius:50%; top:4px; }
+    .icon-child::before { left: 3px; } .icon-child::after { right: 3px; }
+    .icon-scene { width: 14px; height: 14px; border: 1.5px solid white; transform: rotate(45deg); }
+    .list-text { flex: 1; }
+    .list-title { font-size: 16px; color: var(--text-main); margin-bottom: 4px; }
+    .list-desc { font-size: 12px; color: var(--text-sub); }
+    .switch { position: relative; width: 50px; height: 30px; background: #e5e5e5; border-radius: 15px; cursor: pointer; transition: background 0.3s; }
+    .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 26px; height: 26px; background: white; border-radius: 50%; box-shadow: 0 2px 4px rgba(0,0,0,0.2); transition: transform 0.3s; }
+    .switch.on { background: var(--primary); }
+    .switch.on::after { transform: translateX(20px); }
+    .arrow-right { color: #cccccc; font-weight: bold; }
+</style>
+</head>
+<body>
+
+<div class="app">
+    <!-- 顶栏 -->
+    <div class="nav-bar">
+        <div class="icon-btn">&lt;</div>
+        <div>易慧家悬开开窗器4Pro</div>
+        <div class="icon-btn">⋮</div>
+    </div>
+
+    <!-- 状态展示区 -->
+    <div class="status-header">
+        <div class="window-scene">
+            <div class="frame"></div>
+            <div class="sash" id="window-sash"></div>
+        </div>
+        <div class="dynamic-status-text" id="ui-status-text">已开窗 63%</div>
+    </div>
+
+    <!-- 滑动内容区 -->
+    <div class="content">
+        <div class="card mode-battery">
+            <div class="mode-item">电动模式</div>
+            <div class="divider"></div>
+            <div class="mode-item">
+                <div class="battery-icon"><div class="battery-fill"></div></div>
+                <span>80%</span>
+            </div>
+        </div>
+
+        <!-- 卡片2：三层滑轨系统 -->
+        <div class="card slider-card">
+            <div class="slider-title" id="card-slider-title">已开窗</div>
+            <div class="slider-container" id="slider-container">
+                <div class="slider-track" id="slider-track">
+                    <!-- 层级 2: 浅青色动态过渡层 (MAX) -->
+                    <div class="slider-fill-bg" id="slider-fill-bg"></div>
+                    <!-- 层级 3: 实青色稳固实体层 (MIN) -->
+                    <div class="slider-fill-fg" id="slider-fill-fg"></div>
+                    
+                    <div class="slider-label-left">0</div>
+                    
+                    <!-- 层级 4: 悬浮目标滑块 -->
+                    <div class="slider-thumb" id="slider-thumb"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 卡片3 -->
+        <div class="card action-card">
+            <div class="action-btn" onclick="motor.triggerHardwareKey(0)">
+                <div class="action-icon icon-close"></div>
+                <div class="action-text">关闭</div>
+            </div>
+            <div class="action-btn" onclick="motor.stop()">
+                <div class="action-icon icon-stop"></div>
+                <div class="action-text">停止</div>
+            </div>
+            <div class="action-btn" onclick="motor.triggerHardwareKey(100)">
+                <div class="action-icon icon-open"></div>
+                <div class="action-text">打开</div>
+            </div>
+        </div>
+
+        <!-- 列表项 -->
+        <div class="card list-item">
+            <div class="list-icon"><div class="icon-child"></div></div>
+            <div class="list-text">
+                <div class="list-title">童锁</div>
+                <div class="list-desc">开启后，无法通过设备面板操作</div>
+            </div>
+            <div class="switch" onclick="this.classList.toggle('on')"></div>
+        </div>
+
+        <div class="card list-item">
+            <div class="list-icon"><div class="icon-scene"></div></div>
+            <div class="list-text">
+                <div class="list-title">智能场景</div>
+                <div class="list-desc">体验更多设备联动场景</div>
+            </div>
+            <div class="arrow-right">&gt;</div>
+        </div>
+    </div>
+</div>
+
+<script>
+    class SmartWindowMotor {
+        constructor() {
+            this.actualPosition = 63; 
+            this.targetPosition = 63;
+            this.tempTarget = 63; 
+            
+            this.timer = null;
+            this.isRunning = false;
+
+            this.uiStatusText = document.getElementById('ui-status-text');
+            this.cardTitle = document.getElementById('card-slider-title');
+            this.windowSash = document.getElementById('window-sash');
+            
+            this.sliderContainer = document.getElementById('slider-container');
+            this.track = document.getElementById('slider-track');
+            this.thumb = document.getElementById('slider-thumb');
+            
+            this.fillBg = document.getElementById('slider-fill-bg'); // 浅色过渡层
+            this.fillFg = document.getElementById('slider-fill-fg'); // 实色实体层
+
+            this.isDragging = false;
+            
+            this.initSliderEvents();
+            this.renderVisuals(false); // 初始渲染
+        }
+
+        initSliderEvents() {
+            const calculatePos = (e) => {
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const rect = this.track.getBoundingClientRect();
+                let x = clientX - rect.left - 20; 
+                const max = rect.width - 40; 
+                let percent = (x / max) * 100;
+                return Math.max(0, Math.min(100, Math.round(percent)));
+            };
+
+            const startDrag = (e) => {
+                this.isDragging = true;
+                this.tempTarget = calculatePos(e);
+                this.renderVisuals(true); // 点击轨道时平滑过渡
+            };
+
+            const onDrag = (e) => {
+                if (!this.isDragging) return;
+                this.tempTarget = calculatePos(e); 
+                this.renderVisuals(false); // 拖动时无延迟跟随
+            };
+
+            const endDrag = () => {
+                if (!this.isDragging) return;
+                this.isDragging = false;
+                this.setTarget(this.tempTarget); 
+            };
+
+            this.track.addEventListener('mousedown', startDrag);
+            document.addEventListener('mousemove', onDrag);
+            document.addEventListener('mouseup', endDrag);
+
+            this.track.addEventListener('touchstart', startDrag, {passive: true});
+            document.addEventListener('touchmove', (e) => {
+                if(this.isDragging) e.preventDefault(); 
+                onDrag(e);
+            }, {passive: false});
+            document.addEventListener('touchend', endDrag);
+        }
+
+        // ================= 核心：极值动态渲染引擎 =================
+        renderVisuals(animateCss) {
+            // 确定当前用户的意图目标 (拖动时取暂存值，否则取最终指令值)
+            const currentTarget = this.isDragging ? this.tempTarget : this.targetPosition;
+            const currentActual = this.actualPosition;
+
+            // 核心算法：浅色层永远取最大值，实色层永远取最小值
+            const maxVal = Math.max(currentActual, currentTarget);
+            const minVal = Math.min(currentActual, currentTarget);
+
+            // CSS 过渡动画开关
+            const transitionStyle = animateCss ? 'width 0.3s cubic-bezier(0.25, 0.8, 0.25, 1), left 0.3s cubic-bezier(0.25, 0.8, 0.25, 1)' : 'none';
+            this.thumb.style.transition = transitionStyle;
+            this.fillBg.style.transition = transitionStyle;
+            this.fillFg.style.transition = transitionStyle;
+
+            // 定位滑块到目标位置
+            this.thumb.style.left = `calc(${currentTarget}% - ${currentTarget * 0.4}px)`;
+            
+            // 渲染动态背景层 (浅色)
+            this.fillBg.style.width = `calc(${maxVal}% - ${maxVal * 0.4}px + 20px)`;
+            // 渲染实体前景层 (深色)
+            this.fillFg.style.width = `calc(${minVal}% - ${minVal * 0.4}px + 20px)`;
+
+            // --- 状态文案与 3D 动画渲染 ---
+            if (currentActual > 0) {
+                this.windowSash.classList.add('active');
+            } else {
+                this.windowSash.classList.remove('active');
+            }
+            const rotateAngle = 65 * (currentActual / 100);
+            this.windowSash.style.transform = `rotateY(${rotateAngle}deg)`;
+
+            let statusString = "";
+            let cardTitleString = "";
+
+            if (this.isRunning) {
+                const action = this.targetPosition > this.actualPosition ? '开窗' : '关窗';
+                statusString = `正在${action} ${currentActual}%`;
+                cardTitleString = `正在${action}`;
+            } else {
+                if (currentActual === 0) {
+                    statusString = '已关窗';
+                    cardTitleString = '已关窗';
+                } else {
+                    statusString = `已开窗 ${currentActual}%`;
+                    cardTitleString = '已开窗';
+                }
+            }
+
+            this.uiStatusText.innerText = statusString;
+            this.cardTitle.innerText = cardTitleString;
+        }
+
+        // ================= 业务指令下发 =================
+        triggerHardwareKey(target) {
+            this.setTarget(target);
+            this.renderVisuals(true); // 按下外部物理键时，目标平滑跳跃
+        }
+
+        stop() {
+            if (this.timer) {
+                clearInterval(this.timer);
+                this.timer = null;
+            }
+            // 停止时，目标重置为当前物理位置，滑块自动平滑回弹吸附
+            this.targetPosition = this.actualPosition;
+            this.isRunning = false;
+            this.sliderContainer.classList.remove('is-running');
+            this.renderVisuals(true); 
+        }
+
+        setTarget(target) {
+            this.targetPosition = target;
+            if (this.targetPosition !== this.actualPosition) {
+                this.startMotor();
+            }
+        }
+
+        // 电机模拟运行
+        startMotor() {
+            if (this.timer) clearInterval(this.timer);
+            
+            this.isRunning = true;
+            this.sliderContainer.classList.add('is-running'); 
+            this.renderVisuals(false); 
+
+            this.timer = setInterval(() => {
+                if (this.actualPosition < this.targetPosition) {
+                    this.actualPosition++;
+                } else if (this.actualPosition > this.targetPosition) {
+                    this.actualPosition--;
+                }
+
+                // 电机每步进 1%，就重新计算渲染一次极值涂层，由于步长小且频率快，视觉上极为顺滑
+                this.renderVisuals(false); 
+
+                if (this.actualPosition === this.targetPosition) {
+                    this.stop(); 
+                }
+            }, 40);
+        }
+    }
+
+    const motor = new SmartWindowMotor();
+</script>
+
+</body>
+</html>
